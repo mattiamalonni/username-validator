@@ -2,11 +2,13 @@ import { UsernameValidatorOptions, ValidationError, ValidationPayload } from "./
 
 import reserved from "./blacklist/reserved.json";
 import profanity from "./blacklist/profanity.json";
+import { matchesSubstring, matchesWord } from "./blacklist/match";
 
-/**
- * Default options for the UsernameValidator.
- * These can be overridden by passing a configuration object to the constructor.
- */
+/** A whole emoji: skin tones, joined sequences (e.g. families) and flags included. */
+const EMOJI_PART = "\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?";
+const EMOJI = `${EMOJI_PART}(?:\\u200D${EMOJI_PART})*|\\p{Regional_Indicator}{2}`;
+
+/** Reserved names and profanity rejected by default. */
 export const defaultBlacklist = [...reserved, ...profanity];
 
 /**
@@ -20,6 +22,7 @@ export const defaultUsernameValidatorOptions: Required<UsernameValidatorOptions>
   lowercase: false,
   uppercase: false,
   blacklist: defaultBlacklist,
+  blacklistMatch: "word",
   allowedCharacters: ["letters", "numbers", "underscores", "dashes"],
 };
 
@@ -34,10 +37,12 @@ export class UsernameValidator {
   private convertToLowercase: boolean;
   private convertToUppercase: boolean;
   private blacklist: string[];
-  private allowedCharacters: UsernameValidatorOptions["allowedCharacters"];
+  private blacklistMatch: Required<UsernameValidatorOptions>["blacklistMatch"];
+  private allowedCharacters: Required<UsernameValidatorOptions>["allowedCharacters"];
 
   constructor(options: UsernameValidatorOptions = {}) {
     this.blacklist = options.blacklist ?? defaultUsernameValidatorOptions.blacklist;
+    this.blacklistMatch = options.blacklistMatch ?? defaultUsernameValidatorOptions.blacklistMatch;
     this.minLength = options.minLength ?? defaultUsernameValidatorOptions.minLength;
     this.maxLength = options.maxLength ?? defaultUsernameValidatorOptions.maxLength;
     this.trim = options.trim ?? defaultUsernameValidatorOptions.trim;
@@ -52,14 +57,18 @@ export class UsernameValidator {
    * @returns A RegExp object that matches allowed characters.
    */
   private getAllowedCharactersRegex(): RegExp {
-    const allowedChars = [];
-    if (this.allowedCharacters!.includes("letters")) allowedChars.push("a-zA-Z");
-    if (this.allowedCharacters!.includes("numbers")) allowedChars.push("0-9");
-    if (this.allowedCharacters!.includes("underscores")) allowedChars.push("_");
-    if (this.allowedCharacters!.includes("dashes")) allowedChars.push("-");
-    if (this.allowedCharacters!.includes("spaces")) allowedChars.push(" ");
-    if (this.allowedCharacters!.includes("emojis")) allowedChars.push("\\p{Emoji}");
-    return new RegExp(`^[${allowedChars.join("")}]+$`, "u");
+    const characters = [];
+    if (this.allowedCharacters.includes("letters")) characters.push("a-zA-Z");
+    if (this.allowedCharacters.includes("numbers")) characters.push("0-9");
+    if (this.allowedCharacters.includes("underscores")) characters.push("_");
+    if (this.allowedCharacters.includes("dashes")) characters.push("\\-");
+    if (this.allowedCharacters.includes("dots")) characters.push(".");
+    if (this.allowedCharacters.includes("spaces")) characters.push(" ");
+
+    const alternatives = [];
+    if (characters.length) alternatives.push(`[${characters.join("")}]`);
+    if (this.allowedCharacters.includes("emojis")) alternatives.push(EMOJI);
+    return new RegExp(alternatives.length ? `^(?:${alternatives.join("|")})+$` : "^$", "u");
   }
 
   /**
@@ -79,6 +88,11 @@ export class UsernameValidator {
     const normalized = username.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 
     if (this.trim) username = username.trim();
+
+    // Checked before any case conversion, because "johnAdmin" has word boundaries and "johnadmin" does not
+    const matchesBlacklist = this.blacklistMatch === "substring" ? matchesSubstring : matchesWord;
+    const isBlacklisted = matchesBlacklist(username, this.blacklist);
+
     if (this.convertToLowercase) username = username.toLowerCase();
     if (this.convertToUppercase) username = username.toUpperCase();
 
@@ -89,7 +103,7 @@ export class UsernameValidator {
       errors.push({ code: "maxLength", message: `Username must be at most ${this.maxLength} characters long.` });
     }
 
-    if (this.blacklist.some((word) => username.toLocaleLowerCase().includes(word))) {
+    if (isBlacklisted) {
       errors.push({ code: "blacklist", message: `Username contains a blacklisted word.` });
     }
 
