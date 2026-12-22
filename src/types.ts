@@ -5,7 +5,12 @@ export type UsernameValidatorOptions = {
   lowercase?: boolean;
   uppercase?: boolean;
   blacklist?: string[];
-  allowedCharacters?: Array<"letters" | "numbers" | "underscores" | "dashes" | "spaces" | "emojis">;
+  /**
+   * - `word`: reject blacklisted terms only when they stand as a word ("admin_john", not "badminton")
+   * - `substring`: reject blacklisted terms anywhere in the username
+   */
+  blacklistMatch?: "word" | "substring";
+  allowedCharacters?: Array<"letters" | "numbers" | "underscores" | "dashes" | "dots" | "spaces" | "emojis">;
 };
 
 export type ValidationError = {
@@ -17,5 +22,5 @@ export type ValidationPayload = {
   username: string;
   normalized: string;
   isValid: boolean;
-  errors: { code: string; message: string }[];
+  errors: ValidationError[];
 };
