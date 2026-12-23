@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.1.0
+
+### Added
+
+- Digits are also read as the letters they look like, so `adm1n` and `r00t` are rejected.
+- `strictSeparators` option, to reject usernames such as `_john` and `john..smith`.
+
+### Changed
+
+- The blacklist is prepared once for each validator, instead of for each username.
+
+### Fixed
+
+- Options passed to the `validate` method are added to the ones of the instance, instead of replacing all of them.
+
 ## 2.0.0
 
 This version changes which usernames are accepted. Set `blacklistMatch: "substring"` to match the blacklist as before.
