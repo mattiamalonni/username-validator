@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.3.0
+
+### Added
+
+- `suggestAvailable`, which suggests only usernames that nobody uses yet.
+- `singleAlphabet` option, to reject usernames such as `pаypal`, with a Cyrillic `а`.
+- `requireLetter: "first"`, to reject usernames that do not start with a letter.
+
+### Changed
+
+- With `unicodeLetters`, `suggest` also offers the name in its own alphabet.
+- `getLookalikeKey` and the blacklist read `ø`, `ł`, `đ`, `ħ` and `ŧ` as the plain letter. If you accept `unicodeLetters` and store the keys, compute again the ones of the usernames with these letters.
+
+### Fixed
+
+- `suggest` lost some letters: "Søren" gave `sren`, "Łukasz" gave `ukasz` and "Иван" gave `a`. Now it transliterates Latin, Cyrillic and Greek names.
+- With `unicodeLetters`, the same username written with composed or separate accents gave two different results.
+- `unicodeLetters` accepted invisible characters, accents without a letter and piles of accents.
+
 ## 2.2.0
 
 ### Added

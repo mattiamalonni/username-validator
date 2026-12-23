@@ -1,4 +1,4 @@
-/** Letters of other alphabets that look the same as a Latin one, already in lowercase. */
+/** Letters that look like a plain Latin one, already in lowercase. */
 const HOMOGLYPHS: Record<string, string> = Object.fromEntries(
   [
     ['a', 'аɑα'],
@@ -24,6 +24,12 @@ const HOMOGLYPHS: Record<string, string> = Object.fromEntries(
     ['w', 'ԝ'],
     ['x', 'хχ'],
     ['y', 'уү'],
+    // Latin letters with a stroke, which Unicode does not split as it does with accents
+    ['d', 'đ'],
+    ['h', 'ħ'],
+    ['l', 'ł'],
+    ['o', 'ø'],
+    ['t', 'ŧ'],
   ].flatMap(([latin, others]) => [...others!].map((letter) => [letter, latin!])),
 );
 

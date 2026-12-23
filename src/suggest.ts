@@ -1,4 +1,5 @@
-import { getLookalikeKey, toLatin } from './lookalikes.ts';
+import { getLookalikeKey } from './lookalikes.ts';
+import { transliterate } from './transliterate.ts';
 import type { UsernameValidator } from './validator.ts';
 
 export type SuggestOptions = {
@@ -10,17 +11,30 @@ export type SuggestOptions = {
   random?: () => number;
 };
 
+export type SuggestAvailableOptions = SuggestOptions & {
+  /**
+   * Receives some usernames and returns the ones already in use, such as the ones that a query
+   * finds. It can run a few times, if too many are.
+   */
+  findTaken: (usernames: string[]) => Iterable<string> | Promise<Iterable<string>>;
+};
+
 const MAX_ATTEMPTS = 100;
+const MAX_ROUNDS = 5;
 
 const unique = (values: string[]): string[] => [...new Set(values)];
 
-/** Reads the words of a name or an email address: "Renée O'Neil" is ["renee", "oneil"]. */
+/** Reads the words of a name or an email address: "Renée O'Neil" is ["renée", "oneil"]. */
 const getWords = (input: string): string[] =>
-  toLatin(input.replace(/@.*$/s, ''))
+  input
+    .replace(/@.*$/s, '')
+    .normalize('NFC')
     .toLowerCase()
     .replace(/['’]/g, '')
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter(Boolean);
+
+const getInitial = (word: string): string => [...word][0]!;
 
 /** Joins words in the ways people usually do: johnsmith, john_smith, jsmith, johns. */
 function combine(words: string[], separators: string[]): string[] {
@@ -32,8 +46,8 @@ function combine(words: string[], separators: string[]): string[] {
   return unique([
     ...['', ...separators].map((separator) => words.join(separator)),
     ...['', ...separators].map((separator) => first + separator + last),
-    first[0]! + last,
-    first + last[0]!,
+    getInitial(first) + last,
+    first + getInitial(last),
     first,
     last,
   ]);
@@ -52,9 +66,11 @@ export function createSuggestions(
   ];
   const canUseNumbers = allowedCharacters.includes('numbers');
 
-  const names = combine(getWords(input), separators).map((name) =>
-    canUseNumbers ? name : name.replace(/\d+/g, ''),
-  );
+  const words = getWords(input);
+  const names = [
+    ...(allowedCharacters.includes('unicodeLetters') ? combine(words, separators) : []),
+    ...combine(words.map(transliterate).filter(Boolean), separators),
+  ].map((name) => (canUseNumbers ? name : name.replace(/\d+/g, '')));
   const bases = unique(names.filter(Boolean));
   const excluded = new Set([...exclude].map(getLookalikeKey));
   const suggestions = new Set<string>();
@@ -79,4 +95,30 @@ export function createSuggestions(
   }
 
   return [...suggestions];
+}
+
+export async function createAvailableSuggestions(
+  input: string,
+  validator: UsernameValidator,
+  { findTaken, count = 5, exclude = [], random }: SuggestAvailableOptions,
+): Promise<string[]> {
+  const excluded = [...exclude];
+  const available: string[] = [];
+
+  for (let round = 0; round < MAX_ROUNDS && available.length < count; round++) {
+    const candidates = createSuggestions(input, validator, {
+      // Many more, so that one query is usually enough
+      count: (count - available.length) * 2 + 5,
+      exclude: excluded,
+      ...(random && { random }),
+    });
+    if (candidates.length === 0) break;
+
+    // oxlint-disable-next-line no-await-in-loop -- each round depends on the previous one
+    const taken = new Set([...(await findTaken([...candidates]))].map(getLookalikeKey));
+    available.push(...candidates.filter((name) => !taken.has(getLookalikeKey(name))));
+    excluded.push(...candidates);
+  }
+
+  return available.slice(0, count);
 }

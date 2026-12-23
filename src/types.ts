@@ -32,8 +32,17 @@ export type UsernameValidatorOptions = {
    * have two of them in a row, such as "_john" and "john..smith".
    */
   strictSeparators?: boolean;
-  /** Reject usernames without any letter, such as "123456". */
-  requireLetter?: boolean;
+  /**
+   * - `true`: reject usernames without any letter, such as "123456"
+   * - `first`: reject usernames that do not start with a letter, such as "1john"
+   */
+  requireLetter?: boolean | 'first';
+  /**
+   * Reject usernames that mix the letters of several alphabets, such as "pаypal" with a Cyrillic
+   * "а". Chinese, Japanese and Korean ones can go with the others. It is useful with
+   * `unicodeLetters`.
+   */
+  singleAlphabet?: boolean;
   /** Replaces the messages of the errors, for example to translate them. */
   messages?: ValidationMessages;
 };
@@ -57,7 +66,9 @@ export type ValidationErrorCode =
   | 'blacklist'
   | 'invalid'
   | 'separators'
-  | 'letter';
+  | 'letter'
+  | 'firstLetter'
+  | 'alphabet';
 
 export type ValidationError = {
   code: ValidationErrorCode;

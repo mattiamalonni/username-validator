@@ -1,9 +1,14 @@
 import { createMatcher, type Matcher } from './blacklist/matcher.ts';
 import profanity from './blacklist/profanity.json' with { type: 'json' };
 import reserved from './blacklist/reserved.json' with { type: 'json' };
-import { createCharactersRegExp } from './characters.ts';
+import { createCharactersRegExp, mixesAlphabets } from './characters.ts';
 import type { StandardSchemaV1 } from './standard-schema.ts';
-import { createSuggestions, type SuggestOptions } from './suggest.ts';
+import {
+  createAvailableSuggestions,
+  createSuggestions,
+  type SuggestAvailableOptions,
+  type SuggestOptions,
+} from './suggest.ts';
 import type {
   MessageContext,
   UsernameValidatorOptions,
@@ -27,6 +32,7 @@ export const defaultUsernameValidatorOptions: Required<UsernameValidatorOptions>
   allowedCharacters: ['letters', 'numbers', 'underscores', 'dashes'],
   strictSeparators: false,
   requireLetter: false,
+  singleAlphabet: false,
   messages: {},
 };
 
@@ -38,6 +44,8 @@ const defaultMessages: Record<ValidationErrorCode, string | ((context: MessageCo
     invalid: 'Username contains invalid characters.',
     separators: 'Username contains misplaced separators.',
     letter: 'Username must contain at least one letter.',
+    firstLetter: 'Username must start with a letter.',
+    alphabet: 'Username mixes letters of different alphabets.',
   };
 
 const LOOSE_SEPARATORS = /^[\s._-]|[\s._-]$|[\s._-]{2}/;
@@ -88,8 +96,9 @@ export class UsernameValidator implements StandardSchemaV1<string, string> {
       );
     }
 
-    const { trim, lowercase, uppercase, minLength, maxLength } = this.options;
-    const original = trim ? username.trim() : username;
+    const { trim, lowercase, uppercase, minLength, maxLength, requireLetter } = this.options;
+    // The same letter can be written in two ways: "é", or "e" and an accent
+    const original = (trim ? username.trim() : username).normalize('NFC');
 
     let value = original;
     if (lowercase) value = value.toLowerCase();
@@ -115,7 +124,9 @@ export class UsernameValidator implements StandardSchemaV1<string, string> {
 
     if (!this.#characters.test(value)) addError('invalid');
     if (this.options.strictSeparators && LOOSE_SEPARATORS.test(value)) addError('separators');
-    if (this.options.requireLetter && !/\p{L}/u.test(value)) addError('letter');
+    if (requireLetter === 'first' && !/^\p{L}/u.test(value)) addError('firstLetter');
+    if (requireLetter === true && !/\p{L}/u.test(value)) addError('letter');
+    if (this.options.singleAlphabet && mixesAlphabets(value)) addError('alphabet');
 
     return {
       username: value,
@@ -133,6 +144,15 @@ export class UsernameValidator implements StandardSchemaV1<string, string> {
   suggest(input: string, options: SuggestOptions = {}): string[] {
     return createSuggestions(input, this, options);
   }
+
+  /**
+   * Suggests valid usernames that nobody uses yet.
+   *
+   * @param input Where to take the words from, such as "John Smith".
+   */
+  suggestAvailable(input: string, options: SuggestAvailableOptions): Promise<string[]> {
+    return createAvailableSuggestions(input, this, options);
+  }
 }
 
 let defaultValidator: UsernameValidator | undefined;
@@ -146,12 +166,30 @@ export function validate(username: string, options?: UsernameValidatorOptions): 
     : getDefaultValidator().validate(username);
 }
 
+const getValidator = (options: UsernameValidatorOptions): UsernameValidator =>
+  Object.keys(options).length > 0 ? new UsernameValidator(options) : getDefaultValidator();
+
 /** Suggests usernames that are valid with the default options, or with the given ones. */
 export function suggest(
   input: string,
   { count, exclude, random, ...options }: SuggestOptions & UsernameValidatorOptions = {},
 ): string[] {
-  const validator =
-    Object.keys(options).length > 0 ? new UsernameValidator(options) : getDefaultValidator();
-  return validator.suggest(input, removeUndefined({ count, exclude, random }));
+  return getValidator(options).suggest(input, removeUndefined({ count, exclude, random }));
+}
+
+/** Suggests usernames that nobody uses yet, valid with the default options or the given ones. */
+export function suggestAvailable(
+  input: string,
+  {
+    findTaken,
+    count,
+    exclude,
+    random,
+    ...options
+  }: SuggestAvailableOptions & UsernameValidatorOptions,
+): Promise<string[]> {
+  return getValidator(options).suggestAvailable(input, {
+    findTaken,
+    ...removeUndefined({ count, exclude, random }),
+  });
 }

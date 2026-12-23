@@ -1,11 +1,12 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
   defaultBlacklist,
   getLookalikeKey,
   suggest,
+  suggestAvailable,
   UsernameValidator,
   validate,
 } from '../src/index.ts';
@@ -23,6 +24,43 @@ describe('Unicode letters', () => {
 
   it.each(['аdministrаtor', 'àdmin', 'ａｄｍｉｎ', 'АDMIN', 'shít42'])('rejects %s', (name) => {
     expect(codes(name, { allowedCharacters, minLength: 1 })).toEqual(['blacklist']);
+  });
+});
+
+describe('Unicode safety', () => {
+  const allowedCharacters = ['letters', 'unicodeLetters', 'numbers'] as const;
+  const options = { allowedCharacters, minLength: 1 };
+
+  it('returns the same username however its accents are written', () => {
+    expect(validate('andre\u0301', options).username).toBe('andr\u00e9');
+  });
+
+  it.each([
+    ['a Hangul filler', 'paul\u3164'],
+    ['a variation selector', 'paul\uFE0F'],
+    ['a zero-width space', 'paul\u200B'],
+    ['a mark without a letter', '\u0301paul'],
+    ['a pile of marks', `z${'\u0335'.repeat(9)}algo`],
+  ])('rejects %s', (_, name) => {
+    expect(codes(name, options)).toEqual(['invalid']);
+  });
+
+  it.each(['हिन्दी', 'ภาษาไทยนี้', 'שָׁלוֹם', 'عَرَبِيّ', 'Việt', '한국어'])('accepts %s', (name) => {
+    expect(codes(name, { ...options, singleAlphabet: true })).toEqual([]);
+  });
+
+  it('is fast with long texts', () => {
+    const start = performance.now();
+    expect(codes(`${'a'.repeat(5000)}!`, { ...options, maxLength: 9999 })).toEqual(['invalid']);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('can reject mixed alphabets', () => {
+    const single = { ...options, singleAlphabet: true };
+    expect(codes('pаypаl', options)).toEqual([]);
+    expect(codes('pаypаl', single)).toEqual(['alphabet']);
+    expect(codes('иван42', single)).toEqual([]);
+    expect(codes('Yuki雪ゆき', single)).toEqual([]);
   });
 });
 
@@ -88,6 +126,8 @@ describe('Errors', () => {
     expect(codes('123456')).toEqual([]);
     expect(codes('123_456', { requireLetter: true })).toEqual(['letter']);
     expect(codes('12345a', { requireLetter: true })).toEqual([]);
+    expect(codes('12345a', { requireLetter: 'first' })).toEqual(['firstLetter']);
+    expect(codes('a12345', { requireLetter: 'first' })).toEqual([]);
   });
 });
 
@@ -137,6 +177,29 @@ describe('Suggestions', () => {
     expect(suggest("Renée O'Neil", { count: 1 })).toEqual(['reneeoneil']);
   });
 
+  it.each([
+    ['Søren Kierkegaard', 'sorenkierkegaard'],
+    ['Łukasz Żak', 'lukaszzak'],
+    ['Weiß Groß', 'weissgross'],
+    ['Đorđe Æsir', 'dordeaesir'],
+    ['Иван Петров', 'ivanpetrov'],
+    ['Дмитрий Щукин', 'dmitriyshchukin'],
+    ['Γιώργος Παπαδόπουλος', 'giorgospapadopoulos'],
+    ['Pаul Smith', 'paulsmith'],
+  ])('transliterates %s', (name, username) => {
+    expect(suggest(name, { count: 1 })).toEqual([username]);
+  });
+
+  it('also keeps the original letters when they are allowed', () => {
+    const allowedCharacters = ['unicodeLetters'] as const;
+    expect(suggest('Иван Петров', { allowedCharacters, count: 9 })).toEqual(
+      expect.arrayContaining(['иванпетров', 'ivanpetrov']),
+    );
+    expect(suggest('山田 太郎', { allowedCharacters, minLength: 2, count: 1 })).toEqual([
+      '山田太郎',
+    ]);
+  });
+
   it('returns only valid usernames, as many as asked', () => {
     const validator = new UsernameValidator({ maxLength: 12, strictSeparators: true });
     for (const input of ['Al', 'Maximilian Featherstonehaugh', 'admin', 'john_admin', 'x y z']) {
@@ -157,5 +220,31 @@ describe('Suggestions', () => {
     expect(suggest('')).toEqual([]);
     expect(suggest('李')).toEqual([]);
     expect(suggest('Al', { allowedCharacters: ['letters'] })).toEqual([]);
+  });
+});
+
+describe('Available suggestions', () => {
+  it('leaves out the taken ones, with one query when possible', async () => {
+    const taken = new Set(['johnsmith', 'jsmith']);
+    const findTaken = vi.fn(async (names: string[]) => names.filter((name) => taken.has(name)));
+    const names = await suggestAvailable('John Smith', { findTaken, count: 3 });
+    expect(names).toHaveLength(3);
+    // john_smith looks like johnsmith
+    expect(names.every((name) => /^(?:john[_-]?smith|jsmith|john|smith)\d+$/.test(name))).toBe(
+      true,
+    );
+    expect(findTaken).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again until there are enough, and then gives up', async () => {
+    let calls = 0;
+    const busyAtFirst = (names: string[]) => (++calls < 3 ? names : []);
+    expect(await suggestAvailable('John Smith', { findTaken: busyAtFirst })).toHaveLength(5);
+    expect(calls).toBe(3);
+
+    const busy = vi.fn((names: string[]) => names);
+    expect(await suggestAvailable('John Smith', { findTaken: busy })).toEqual([]);
+    expect(busy).toHaveBeenCalledTimes(5);
+    expect(await suggestAvailable('admin', { findTaken: busy })).toEqual([]);
   });
 });

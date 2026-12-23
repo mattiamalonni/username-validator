@@ -56,26 +56,27 @@ const customResult = validate('yourUsername', { minLength: 8, maxLength: 30 });
 
 You can customize the validator by passing options to the constructor:
 
-| Option              | Default                                           | Description                                                                             |
-| ------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `minLength`         | `6`                                               | Minimum length                                                                          |
-| `maxLength`         | `20`                                              | Maximum length                                                                          |
-| `allowedCharacters` | `["letters", "numbers", "underscores", "dashes"]` | See [Characters](#characters)                                                           |
-| `strictSeparators`  | `false`                                           | Reject separators at the start, at the end or in a row, as in `_john` and `john..smith` |
-| `requireLetter`     | `false`                                           | Reject usernames without any letter, such as `123456`                                   |
-| `blacklist`         | Reserved names and profanity                      | Words to reject, see [Blacklist](#blacklist)                                            |
-| `blacklistMatch`    | `"word"`                                          | `"substring"` rejects those words anywhere in the username                              |
-| `allowlist`         | `[]`                                              | Words that the blacklist must not reject                                                |
-| `messages`          | English                                           | See [Messages](#messages)                                                               |
-| `trim`              | `true`                                            | Remove the spaces around the username                                                   |
-| `lowercase`         | `false`                                           | Convert the username to lowercase                                                       |
-| `uppercase`         | `false`                                           | Convert the username to uppercase                                                       |
+| Option              | Default                                           | Description                                                                                                     |
+| ------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `minLength`         | `6`                                               | Minimum length                                                                                                  |
+| `maxLength`         | `20`                                              | Maximum length                                                                                                  |
+| `allowedCharacters` | `["letters", "numbers", "underscores", "dashes"]` | See [Characters](#characters)                                                                                   |
+| `strictSeparators`  | `false`                                           | Reject separators at the start, at the end or in a row, as in `_john` and `john..smith`                         |
+| `requireLetter`     | `false`                                           | Reject usernames without any letter, such as `123456`. With `"first"`, the ones that do not start with a letter |
+| `singleAlphabet`    | `false`                                           | Reject usernames that mix alphabets, such as `pаypal` with a Cyrillic `а`                                       |
+| `blacklist`         | Reserved names and profanity                      | Words to reject, see [Blacklist](#blacklist)                                                                    |
+| `blacklistMatch`    | `"word"`                                          | `"substring"` rejects those words anywhere in the username                                                      |
+| `allowlist`         | `[]`                                              | Words that the blacklist must not reject                                                                        |
+| `messages`          | English                                           | See [Messages](#messages)                                                                                       |
+| `trim`              | `true`                                            | Remove the spaces around the username                                                                           |
+| `lowercase`         | `false`                                           | Convert the username to lowercase                                                                               |
+| `uppercase`         | `false`                                           | Convert the username to uppercase                                                                               |
 
 ### Characters
 
 `allowedCharacters` accepts `letters` (from A to Z), `unicodeLetters` (of every alphabet, such as `è`, `ж` and `名`), `numbers`, `underscores`, `dashes`, `dots`, `spaces` and `emojis`.
 
-With `unicodeLetters`, also use [`getLookalikeKey`](#impersonation): different letters can look the same.
+With `unicodeLetters`, also use `singleAlphabet` and [`getLookalikeKey`](#impersonation): different letters can look the same. Save the `username` of the result, and not the original one, because the same accent can be written in two ways.
 
 ### Messages
 
@@ -133,9 +134,20 @@ validator.suggest('john.smith@example.com', { count: 3, exclude: ['johnsmith'] }
 // ['jsmith', 'johnsmith42', 'john_smith87'], because john_smith looks like johnsmith
 ```
 
-The numbers are random. To propose only free usernames, ask for some more, look for them all in your database with one query and show the others.
+The numbers are random. Latin, Cyrillic and Greek names are transliterated: "Søren" gives `soren` and "Иван" gives `ivan`.
 
-The list is empty when there is nothing to start from, as in `admin` or in names without a Latin transcription.
+`suggestAvailable` proposes only the ones that nobody uses. `findTaken` receives a list of usernames and returns the ones already in use, so one query is usually enough:
+
+```typescript
+await validator.suggestAvailable('John Smith', {
+  findTaken: async (usernames) => {
+    const users = await db.user.findMany({ where: { username: { in: usernames } } });
+    return users.map(({ username }) => username);
+  },
+});
+```
+
+The list is empty when there is nothing to start from, as in `admin`. It is also empty for names in other alphabets, such as Chinese, unless you allow `unicodeLetters`.
 
 ## Impersonation
 
@@ -166,7 +178,7 @@ The `validate` method returns an object with the following properties:
 - `username`: The username that was validated (after any configured transformations like trimming or case conversion).
 - `normalized`: The username in lowercase with only the letters from A to Z and numbers. To detect similar usernames, prefer [`getLookalikeKey`](#impersonation).
 - `isValid`: A boolean indicating whether the username passed all validation checks.
-- `errors`: An array with a `code` and a `message` for each problem. The codes are `minLength`, `maxLength`, `blacklist`, `invalid`, `separators` and `letter`. The `blacklist` errors also have the word that was found, in `match`.
+- `errors`: An array with a `code` and a `message` for each problem. The codes are `minLength`, `maxLength`, `blacklist`, `invalid`, `separators`, `letter`, `firstLetter` and `alphabet`. The `blacklist` errors also have the word that was found, in `match`.
 
 If the username is valid, `errors` will be an empty array and `isValid` will be `true`. If invalid, `errors` will contain one or more error objects, and `isValid` will be `false`.
 
