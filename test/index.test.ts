@@ -55,6 +55,7 @@ describe('UsernameValidator', () => {
     expect(result.errors).toContainEqual({
       code: 'blacklist',
       message: 'Username contains a blacklisted word.',
+      match: 'administrator',
     });
   });
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.2.0
+
+### Added
+
+- `suggest`, which proposes valid usernames from a name, an email address or a rejected username.
+- `getLookalikeKey`, to find usernames that people could mistake for one another.
+- `unicodeLetters` in `allowedCharacters`, for the letters of every alphabet.
+- `allowlist` option, for words that the blacklist must not reject.
+- `requireLetter` option, to reject usernames such as `123456`.
+- `messages` option, to change or translate the messages of the errors.
+- `match` in the `blacklist` errors, with the word that was found.
+- `UsernameValidator` implements [Standard Schema](https://standardschema.dev), so forms and API libraries accept it.
+
+### Changed
+
+- The blacklist also finds words written with accents or with similar letters of other alphabets, such as `àdmin`.
+
 ## 2.1.0
 
 ### Added

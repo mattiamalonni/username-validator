@@ -1,5 +1,7 @@
 export type AllowedCharacters =
   | 'letters'
+  /** Letters of every alphabet, such as "è", "ж" and "名". */
+  | 'unicodeLetters'
   | 'numbers'
   | 'underscores'
   | 'dashes'
@@ -19,17 +21,49 @@ export type UsernameValidatorOptions = {
    * - `substring`: reject blacklisted terms anywhere in the username
    */
   blacklistMatch?: 'word' | 'substring';
+  /**
+   * Words that the blacklist must not reject. Use it to remove words from the built-in list, or to
+   * accept a name that contains one.
+   */
+  allowlist?: readonly string[];
   allowedCharacters?: readonly AllowedCharacters[];
   /**
    * Reject usernames that start or end with a separator (underscore, dash, dot or space) or that
    * have two of them in a row, such as "_john" and "john..smith".
    */
   strictSeparators?: boolean;
+  /** Reject usernames without any letter, such as "123456". */
+  requireLetter?: boolean;
+  /** Replaces the messages of the errors, for example to translate them. */
+  messages?: ValidationMessages;
 };
 
+/** What a message can mention. */
+export type MessageContext = {
+  username: string;
+  minLength: number;
+  maxLength: number;
+  /** The blacklisted word, only for the `blacklist` error. */
+  match?: string;
+};
+
+export type ValidationMessages = {
+  [Code in ValidationErrorCode]?: string | ((context: MessageContext) => string);
+};
+
+export type ValidationErrorCode =
+  | 'minLength'
+  | 'maxLength'
+  | 'blacklist'
+  | 'invalid'
+  | 'separators'
+  | 'letter';
+
 export type ValidationError = {
-  code: 'minLength' | 'maxLength' | 'blacklist' | 'invalid' | 'separators';
+  code: ValidationErrorCode;
   message: string;
+  /** The blacklisted word that was found, only for the `blacklist` error. */
+  match?: string;
 };
 
 export type ValidationPayload = {

@@ -1,6 +1,14 @@
+import { toLatin } from '../lookalikes.ts';
 import embedded from './embedded.json' with { type: 'json' };
 
-export type Matcher = (username: string) => boolean;
+/** Returns the blacklisted word found in a username. */
+export type Matcher = (username: string) => string | undefined;
+
+export interface MatcherOptions {
+  blacklist: readonly string[];
+  allowlist: readonly string[];
+  match: 'word' | 'substring';
+}
 
 /** Profanity that is never part of an ordinary word or name, so it is matched anywhere. */
 const EMBEDDED_WORDS = new Set<string>(embedded);
@@ -26,37 +34,55 @@ const split = (text: string): string[] => text.split(/[^\p{L}\p{N}]+/u).filter(B
 const splitCamelCase = (username: string): string[] =>
   split(username.replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2').toLowerCase());
 
-/** Calls back with every word, also joining adjacent ones so that "ad_min" is read as "admin". */
-function someWord(tokens: readonly string[], test: (word: string) => boolean): boolean {
+/** Finds a word, also joining adjacent ones so that "ad_min" is read as "admin". */
+function findWord(tokens: readonly string[], words: ReadonlySet<string>): string | undefined {
   for (let start = 0; start < tokens.length; start++) {
     let word = '';
     for (let end = start; end < tokens.length; end++) {
       word += tokens[end]!;
       // "admin123" is still "admin"
-      const candidates = [word, word.replace(/^\d+|\d+$/g, '')];
-      if (candidates.some((value) => test(value) || readLookalikes(value).some(test))) return true;
+      for (const candidate of [word, word.replace(/^\d+|\d+$/g, '')]) {
+        if (words.has(candidate)) return candidate;
+        const lookalike = readLookalikes(candidate).find((value) => words.has(value));
+        if (lookalike) return lookalike;
+      }
     }
   }
-  return false;
+  return undefined;
 }
 
-function createSubstringMatcher(blacklist: readonly string[]): Matcher {
-  const terms = blacklist.map((term) => term.toLowerCase()).filter(Boolean);
+const normalizeTerms = (terms: readonly string[]): string[] =>
+  terms.map((term) => term.toLowerCase()).filter(Boolean);
+
+/** Longest first, so that a word cannot hide a longer one that contains it. */
+const byLength = (a: string, b: string) => b.length - a.length;
+
+/** Creates a function that removes the allowed words from a text. */
+function createRemover(allowlist: string[]): (text: string) => string {
+  if (allowlist.length === 0) return (text) => text;
+  allowlist.sort(byLength);
+  // The space prevents what is around the word from joining into another one
+  return (text) => allowlist.reduce((result, word) => result.replaceAll(word, ' '), text);
+}
+
+function createSubstringMatcher(blacklist: string[], allowlist: string[]): Matcher {
+  const removeAllowed = createRemover(allowlist);
 
   return (username) => {
-    const value = username.toLowerCase();
-    return terms.some((term) => value.includes(term));
+    const value = removeAllowed(username.toLowerCase());
+    const latin = toLatin(value);
+    return blacklist.find((term) => value.includes(term) || latin.includes(term));
   };
 }
 
-function createWordMatcher(blacklist: readonly string[]): Matcher {
+function createWordMatcher(blacklist: string[], allowlist: string[]): Matcher {
   const words = new Set<string>();
   const numbers = new Set<string>();
   const anywhere: string[] = [];
   const symbols: string[] = [];
 
   for (const entry of blacklist) {
-    const term = entry.toLowerCase().replace(SEPARATORS, '');
+    const term = entry.replace(SEPARATORS, '');
     if (term === '') continue;
 
     if (/^\d+$/.test(term)) {
@@ -65,31 +91,40 @@ function createWordMatcher(blacklist: readonly string[]): Matcher {
       words.add(term);
       if (EMBEDDED_WORDS.has(term)) anywhere.push(term);
     } else {
-      symbols.push(entry.toLowerCase()); // symbols and emojis have no word boundaries
+      symbols.push(entry); // symbols and emojis have no word boundaries
     }
   }
 
-  const isBlacklisted = (word: string) => words.has(word);
+  const removeAllowed = createRemover(allowlist.map((word) => word.replace(SEPARATORS, '')));
 
-  return (username) => {
+  const find = (username: string): string | undefined => {
     const value = username.toLowerCase();
     const compact = value.replace(SEPARATORS, '');
+    if (numbers.has(compact)) return compact;
 
-    if (numbers.has(compact)) return true;
-    if (symbols.some((term) => value.includes(term))) return true;
-    if (
-      [compact, ...readLookalikes(compact)].some((text) =>
-        anywhere.some((term) => text.includes(term)),
-      )
-    ) {
-      return true;
+    const symbol = symbols.find((term) => value.includes(term));
+    if (symbol) return symbol;
+
+    for (const text of [compact, ...readLookalikes(compact)].map(removeAllowed)) {
+      const term = anywhere.find((word) => text.includes(word));
+      if (term) return term;
     }
 
-    return (
-      someWord(split(value), isBlacklisted) || someWord(splitCamelCase(username), isBlacklisted)
-    );
+    return findWord(split(value), words) ?? findWord(splitCamelCase(username), words);
+  };
+
+  return (username) => {
+    const latin = toLatin(username);
+    return find(username) ?? (latin === username ? undefined : find(latin));
   };
 }
 
-export const createMatcher = (blacklist: readonly string[], match: 'word' | 'substring'): Matcher =>
-  match === 'substring' ? createSubstringMatcher(blacklist) : createWordMatcher(blacklist);
+export function createMatcher({ blacklist, allowlist, match }: MatcherOptions): Matcher {
+  const allowed = normalizeTerms(allowlist);
+  const ignored = new Set(allowed);
+  const terms = normalizeTerms(blacklist).filter((term) => !ignored.has(term));
+
+  return match === 'substring'
+    ? createSubstringMatcher(terms, allowed)
+    : createWordMatcher(terms, allowed);
+}

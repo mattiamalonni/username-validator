@@ -2,6 +2,7 @@ import type { AllowedCharacters } from './types.ts';
 
 const CHARACTERS: Record<Exclude<AllowedCharacters, 'emojis'>, string> = {
   letters: 'a-zA-Z',
+  unicodeLetters: '\\p{L}\\p{M}',
   numbers: '0-9',
   underscores: '_',
   dashes: '\\-',
